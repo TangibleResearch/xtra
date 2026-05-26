@@ -1,0 +1,10 @@
+[project]
+name = "xtra"
+version = "0.1.0"
+description = "Finite-state conversational social-engineering detection."
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
