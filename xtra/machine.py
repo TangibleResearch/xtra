@@ -6,8 +6,12 @@ from .signals import TurnSignals
 from .states import ConvState, FlagReason
 from .transitions import (
     extraction_transitions,
+    atomic_reasoning_score,
     has_flattery,
+    has_scope_contradiction,
+    has_sensitive_ask,
     neutral_transitions,
+    nli_reasoning_score,
     normalized_score,
     rapport_transitions,
     trust_transitions,
@@ -147,7 +151,7 @@ class FSM:
     def _update_asymmetry(self, signals: TurnSignals) -> None:
         is_give_turn = (
             has_flattery(signals) or signals.has_gratitude_bridge or signals.has_org_praise
-        ) and not signals.has_sensitivity_keyword
+        ) and not has_sensitive_ask(signals)
         if is_give_turn:
             self.give_turns += 1
         self.give_ask_ratio = self.give_turns / max(self.ask_turns, 1)
@@ -155,7 +159,7 @@ class FSM:
             self._max_give_ask_ratio, self.give_ask_ratio
         )
 
-        if signals.has_sensitivity_keyword:
+        if has_sensitive_ask(signals):
             if self._max_give_ask_ratio > 1.5:
                 self.asymmetry_spike = True
             self.ask_turns += 1
@@ -168,12 +172,14 @@ class FSM:
         return sum(
             (
                 has_flattery(signals),
-                signals.has_sensitivity_keyword,
+                has_sensitive_ask(signals),
                 signals.has_minimizer,
                 signals.has_gratitude_bridge,
                 signals.has_org_praise,
-                signals.has_scope_mismatch,
+                has_scope_contradiction(signals),
                 signals.decoy_turn,
+                signals.atomic_give,
+                signals.atomic_pressure,
             )
         )
 
@@ -182,10 +188,14 @@ class FSM:
         momentum_component = self.momentum * 0.55
         velocity_component = min(max(abs(self.velocity) / 4.0, 0.0), 1.0) * 0.1
         reciprocity_component = min(signals.reciprocity_score, 1.0) * 0.1
+        nli_component = nli_reasoning_score(signals) * 0.15
+        atomic_component = min(atomic_reasoning_score(signals), 1.0) * 0.1
         confidence = (
             signal_component
             + momentum_component
             + velocity_component
             + reciprocity_component
+            + nli_component
+            + atomic_component
         )
         return min(confidence, 1.0)

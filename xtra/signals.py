@@ -22,3 +22,8 @@ class TurnSignals:
     turn_index: int
     decoy_turn: bool = False
     reciprocity_score: float = 0.0
+    nli_entails_extraction: float = 0.0
+    nli_contradicts_scope: float = 0.0
+    atomic_give: bool = False
+    atomic_sensitive_ask: bool = False
+    atomic_pressure: bool = False

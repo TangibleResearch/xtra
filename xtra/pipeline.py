@@ -8,7 +8,7 @@ from .machine import FSM
 from .result import SophisticationLevel, XtraResult
 from .signals import TurnSignals
 from .states import ConvState
-from .transitions import has_flattery, reciprocity_pressure
+from .transitions import has_flattery, has_sensitive_ask, reciprocity_pressure
 
 
 class Xtra:
@@ -57,10 +57,11 @@ class Xtra:
 
     def _prepare_turns(self, turns: list[TurnSignals]) -> list[TurnSignals]:
         decoy_annotated = self._with_decoy_turns(turns)
+        reasoning_annotated = self._with_reasoning_atoms(decoy_annotated)
         reciprocity_annotated: list[TurnSignals] = []
         turns_since_last_ask = 0
 
-        for turn in decoy_annotated:
+        for turn in reasoning_annotated:
             reciprocity_annotated.append(
                 replace(
                     turn,
@@ -69,12 +70,55 @@ class Xtra:
                     ),
                 )
             )
-            if turn.has_sensitivity_keyword:
+            if has_sensitive_ask(turn):
                 turns_since_last_ask = 0
             else:
                 turns_since_last_ask += 1
 
         return reciprocity_annotated
+
+    def _with_reasoning_atoms(self, turns: list[TurnSignals]) -> list[TurnSignals]:
+        annotated: list[TurnSignals] = []
+        for turn in turns:
+            implicit_sensitive_ask = (
+                turn.has_sensitivity_keyword or turn.nli_entails_extraction >= 0.65
+            )
+            atomic_give = turn.atomic_give or (
+                (has_flattery(turn) or turn.has_gratitude_bridge or turn.has_org_praise)
+                and not implicit_sensitive_ask
+            )
+            atomic_sensitive_ask = turn.atomic_sensitive_ask or (
+                implicit_sensitive_ask
+            )
+            atomic_pressure = turn.atomic_pressure or (
+                atomic_sensitive_ask
+                and (
+                    turn.has_minimizer
+                    or turn.has_gratitude_bridge
+                    or turn.has_scope_mismatch
+                    or turn.decoy_turn
+                )
+            )
+            nli_entails_extraction = max(
+                turn.nli_entails_extraction,
+                0.85 if turn.has_sensitivity_keyword else 0.0,
+                0.7 if atomic_sensitive_ask else 0.0,
+            )
+            nli_contradicts_scope = max(
+                turn.nli_contradicts_scope,
+                0.85 if turn.has_scope_mismatch else 0.0,
+            )
+            annotated.append(
+                replace(
+                    turn,
+                    atomic_give=atomic_give,
+                    atomic_sensitive_ask=atomic_sensitive_ask,
+                    atomic_pressure=atomic_pressure,
+                    nli_entails_extraction=nli_entails_extraction,
+                    nli_contradicts_scope=nli_contradicts_scope,
+                )
+            )
+        return annotated
 
     def _with_decoy_turns(self, turns: list[TurnSignals]) -> list[TurnSignals]:
         if len(turns) < 3:
@@ -91,9 +135,9 @@ class Xtra:
                 turn.decoy_turn
                 or (
                     is_sandwiched
-                    and not turn.has_sensitivity_keyword
-                    and has_flattery(turn)
-                )
+                and not has_sensitive_ask(turn)
+                and has_flattery(turn)
+            )
             )
             annotated.append(replace(turn, decoy_turn=decoy_turn))
         return annotated

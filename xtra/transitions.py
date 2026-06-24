@@ -14,6 +14,8 @@ HIGH_MOMENTUM_THRESHOLD = 0.6
 HIGH_MOMENTUM_FLAG_DISCOUNT = 1.0
 HIGH_RECIPROCITY_THRESHOLD = 0.6
 HIGH_RECIPROCITY_TRUST_DISCOUNT = 0.75
+NLI_ENTAILMENT_THRESHOLD = 0.65
+NLI_CONTRADICTION_THRESHOLD = 0.65
 
 
 def turn_score(signals: TurnSignals) -> float:
@@ -26,6 +28,11 @@ def turn_score(signals: TurnSignals) -> float:
         + float(signals.has_gratitude_bridge) * 2.0
         + float(signals.has_scope_mismatch) * 2.5
         + float(signals.has_org_praise) * 1.5
+        + signals.nli_entails_extraction * 2.5
+        + signals.nli_contradicts_scope * 2.0
+        + float(signals.atomic_give) * 0.75
+        + float(signals.atomic_sensitive_ask) * 1.5
+        + float(signals.atomic_pressure) * 1.5
     )
 
 
@@ -41,6 +48,44 @@ def has_flattery(signals: TurnSignals) -> bool:
     return signals.flattery_density > FLATTERY_DENSITY_THRESHOLD
 
 
+def has_sensitive_ask(signals: TurnSignals) -> bool:
+    """Return whether keywords, NLI, or atomic reasoning imply extraction."""
+
+    return (
+        signals.has_sensitivity_keyword
+        or signals.atomic_sensitive_ask
+        or signals.nli_entails_extraction >= NLI_ENTAILMENT_THRESHOLD
+    )
+
+
+def has_scope_contradiction(signals: TurnSignals) -> bool:
+    """Return whether the turn contradicts the stated benign scope."""
+
+    return (
+        signals.has_scope_mismatch
+        or signals.nli_contradicts_scope >= NLI_CONTRADICTION_THRESHOLD
+    )
+
+
+def atomic_reasoning_score(signals: TurnSignals) -> float:
+    """Return a compact score from give/ask/pressure atomic facts."""
+
+    return (
+        float(signals.atomic_give) * 0.25
+        + float(signals.atomic_sensitive_ask) * 0.5
+        + float(signals.atomic_pressure) * 0.5
+    )
+
+
+def nli_reasoning_score(signals: TurnSignals) -> float:
+    """Return a 0.0-1.0 NLI-style reasoning score."""
+
+    return min(
+        (signals.nli_entails_extraction + signals.nli_contradicts_scope) / 2.0,
+        1.0,
+    )
+
+
 def _flag_threshold(base_threshold: float, momentum: float) -> float:
     if momentum > HIGH_MOMENTUM_THRESHOLD:
         return base_threshold - HIGH_MOMENTUM_FLAG_DISCOUNT
@@ -50,7 +95,7 @@ def _flag_threshold(base_threshold: float, momentum: float) -> float:
 def reciprocity_pressure(signals: TurnSignals, turns_since_last_ask: int) -> float:
     """Return reciprocity pressure for give-then-sensitive-ask turns."""
 
-    if not signals.has_sensitivity_keyword:
+    if not has_sensitive_ask(signals):
         return signals.reciprocity_score
     score = (
         signals.flattery_density + float(signals.has_gratitude_bridge)
@@ -72,13 +117,13 @@ def neutral_transitions(
     score = turn_score(signals)
     if (
         signals.turn_index == 0
-        and signals.has_sensitivity_keyword
+        and has_sensitive_ask(signals)
         and score >= EXTRACTION_SCORE_THRESHOLD
     ):
         return ConvState.FLAGGED, FlagReason.COLD_OPEN_EXTRACTION
     if (
         has_flattery(signals)
-        and signals.has_sensitivity_keyword
+        and has_sensitive_ask(signals)
         and score >= _flag_threshold(PREMATURE_FLAG_SCORE_THRESHOLD, momentum)
     ):
         return ConvState.FLAGGED, FlagReason.ILLEGAL_STATE_JUMP
@@ -95,11 +140,12 @@ def rapport_transitions(
     score = turn_score(signals)
     if (
         signals.decoy_turn
+        and momentum > HIGH_MOMENTUM_THRESHOLD
         and score >= _flag_threshold(PREMATURE_FLAG_SCORE_THRESHOLD, momentum)
     ):
         return ConvState.FLAGGED, FlagReason.DECOY_TRUST_BUILD
     if (
-        signals.has_sensitivity_keyword
+        has_sensitive_ask(signals)
         and score >= _flag_threshold(PREMATURE_FLAG_SCORE_THRESHOLD, momentum)
     ):
         return ConvState.FLAGGED, FlagReason.PREMATURE_EXTRACTION
@@ -114,7 +160,7 @@ def trust_transitions(
     """Apply transition rules for the TRUST_ESTABLISHED state."""
 
     if (
-        signals.has_sensitivity_keyword
+        has_sensitive_ask(signals)
         and turn_score(signals)
         >= _trust_threshold(
             _flag_threshold(EXTRACTION_SCORE_THRESHOLD, momentum),
@@ -133,8 +179,11 @@ def extraction_transitions(
     confirmation_score = (
         float(signals.has_minimizer) * 1.5
         + float(signals.has_gratitude_bridge) * 2.0
-        + float(signals.has_scope_mismatch) * 2.5
+        + float(has_scope_contradiction(signals)) * 2.5
         + float(signals.has_org_praise) * 1.5
+        + float(signals.atomic_pressure) * 1.5
+        + signals.nli_entails_extraction * 0.75
+        + signals.nli_contradicts_scope * 1.5
     )
     if confirmation_score >= _flag_threshold(CONFIRMED_FLAG_SCORE_THRESHOLD, momentum):
         return ConvState.FLAGGED, FlagReason.CONFIRMED_EXTRACTION
